@@ -1,0 +1,27 @@
+# netlify.toml
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+  # pg fica como dependencia externa pra evitar problemas de bundling
+  external_node_modules = ["pg"]
+
+# Nao precisa de redirect pra /api: a function api.mjs declara
+# "export const config = { path: '/api/*' }" e a Netlify roteia direto.
+
+# SPA: qualquer rota que nao seja /api cai no index.html
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# "netlify dev" sobe o Vite e serve as functions sob /api automaticamente
+[dev]
+  command = "npm run dev:vite"
+  targetPort = 5173
+  framework = "#custom"
+  autoLaunch = false

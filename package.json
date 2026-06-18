@@ -1,0 +1,22 @@
+{
+  "name": "champions-dilis-netlify",
+  "version": "1.0.0",
+  "description": "Champions Dilis: backend 100% em Netlify Functions (nativas), banco Neon Postgres, front em Vite.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "netlify dev",
+    "dev:vite": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "db:setup": "node scripts/setup-db.js",
+    "db:reset": "node scripts/setup-db.js --reset"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "dotenv": "^16.4.7",
+    "vite": "^5.4.11"
+  }
+}
