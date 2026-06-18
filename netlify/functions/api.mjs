@@ -104,6 +104,53 @@ async function criarUsuario({ body }) {
   }
 }
 
+async function editarUsuario({ body, params }) {
+  const id = Number(params.id);
+  const { nome, login, papel, senha } = body;
+  if (!nome || !login) falha(400, 'Informe nome e login');
+  const alvo = await get('SELECT id FROM usuarios WHERE id = $1', [id]);
+  if (!alvo) falha(404, 'Usuario nao encontrado');
+  const novoPapel = papel === 'admin' ? 'admin' : 'jogador';
+  try {
+    // senha so e trocada se vier preenchida (em branco = mantem a atual)
+    if (senha) {
+      await run('UPDATE usuarios SET nome = $1, login = $2, papel = $3, senha = $4 WHERE id = $5',
+        [nome, login, novoPapel, senha, id]);
+    } else {
+      await run('UPDATE usuarios SET nome = $1, login = $2, papel = $3 WHERE id = $4',
+        [nome, login, novoPapel, id]);
+    }
+    return { ok: true };
+  } catch (e) {
+    falha(400, 'Esse login ja existe');
+  }
+}
+
+async function removerUsuario({ params, usuario }) {
+  const id = Number(params.id);
+  if (id === usuario.id) falha(400, 'Voce nao pode excluir o proprio usuario');
+  const alvo = await get('SELECT id FROM usuarios WHERE id = $1', [id]);
+  if (!alvo) falha(404, 'Usuario nao encontrado');
+  // Remove dependencias antes (as FKs nao tem ON DELETE CASCADE).
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM sessoes WHERE usuario_id = $1', [id]);
+    await client.query('DELETE FROM presencas WHERE usuario_id = $1', [id]);
+    await client.query('DELETE FROM resultados WHERE usuario_id = $1', [id]);
+    await client.query('DELETE FROM escolhas_premio WHERE usuario_id = $1', [id]);
+    await client.query('DELETE FROM premiacoes WHERE usuario_id = $1', [id]);
+    await client.query('DELETE FROM usuarios WHERE id = $1', [id]);
+    await client.query('COMMIT');
+  } catch (e) {
+    await client.query('ROLLBACK');
+    throw e;
+  } finally {
+    client.release();
+  }
+  return { ok: true };
+}
+
 async function criarNoite({ body }) {
   const { nome, data } = body;
   if (!nome || !data) falha(400, 'Informe nome e data da noite');
@@ -379,6 +426,8 @@ const ROTAS = [
   ['GET', /^\/tabela-pontos$/, true, false, tabelaPontos],
   ['GET', /^\/usuarios$/, true, true, listUsuarios],
   ['POST', /^\/usuarios$/, true, true, criarUsuario],
+  ['PUT', /^\/usuarios\/(\d+)$/, true, true, editarUsuario],
+  ['DELETE', /^\/usuarios\/(\d+)$/, true, true, removerUsuario],
   ['POST', /^\/noites$/, true, true, criarNoite],
   ['GET', /^\/noites$/, true, false, listNoites],
   ['GET', /^\/noites\/(\d+)$/, true, false, getNoite],

@@ -387,8 +387,64 @@ async function detalheNoite(id) {
 }
 
 // ===================== USUARIOS (admin) =====================
+// Modal de visualizar/editar usuario (nome, login, papel e senha opcional).
+function modalEditarUsuario(u) {
+  const focoAnterior = document.activeElement;
+  const back = document.createElement('div');
+  back.className = 'modal-backdrop';
+  back.innerHTML =
+    '<div class="modal" role="dialog" aria-modal="true" aria-labelledby="euTit">' +
+    '<h3 id="euTit">Editar usuário</h3>' +
+    '<div style="display:grid;gap:12px;margin-bottom:4px">' +
+    '<div><label>Nome</label><input id="euNome"></div>' +
+    '<div><label>Login</label><input id="euLogin"></div>' +
+    '<div><label>Papel</label><select id="euPapel"><option value="jogador">jogador</option><option value="admin">admin</option></select></div>' +
+    '<div><label>Nova senha</label><input id="euSenha" type="password" placeholder="Deixe em branco para manter"></div>' +
+    '</div>' +
+    '<div class="msg" id="euMsg"></div>' +
+    '<div class="modal-acoes">' +
+    '<button class="btn-ghost" data-cancelar>Cancelar</button>' +
+    '<button data-salvar>Salvar</button>' +
+    '</div></div>';
+  document.body.appendChild(back);
+  back.querySelector('#euNome').value = u.nome;
+  back.querySelector('#euLogin').value = u.login;
+  back.querySelector('#euPapel').value = u.papel === 'admin' ? 'admin' : 'jogador';
+
+  const btnSalvar = back.querySelector('[data-salvar]');
+  const btnCancelar = back.querySelector('[data-cancelar]');
+  const fechar = () => {
+    document.removeEventListener('keydown', onKey);
+    back.remove();
+    if (focoAnterior && focoAnterior.focus) focoAnterior.focus();
+  };
+  const onKey = (e) => { if (e.key === 'Escape') fechar(); };
+  document.addEventListener('keydown', onKey);
+  back.addEventListener('mousedown', (e) => { if (e.target === back) fechar(); });
+  btnCancelar.addEventListener('click', fechar);
+  back.querySelector('#euNome').focus();
+
+  btnSalvar.addEventListener('click', comLoading(btnSalvar, async () => {
+    const nome = back.querySelector('#euNome').value.trim();
+    const login = back.querySelector('#euLogin').value.trim();
+    const papel = back.querySelector('#euPapel').value;
+    const senha = back.querySelector('#euSenha').value;
+    const m = back.querySelector('#euMsg');
+    if (!nome || !login) { m.className = 'msg is-err'; m.textContent = 'Informe nome e login'; return; }
+    try {
+      await api('/usuarios/' + u.id, 'PUT', { nome, login, papel, senha });
+      fechar();
+      toast('Usuário atualizado.', 'ok');
+      viewUsuarios();
+    } catch (e) {
+      m.className = 'msg is-err';
+      m.textContent = e.message;
+    }
+  }));
+}
+
 async function viewUsuarios() {
-  renderSkeleton([{ cols: 4, linhas: 2 }, { cols: 3, linhas: 6 }]);
+  renderSkeleton([{ cols: 4, linhas: 2 }, { cols: 4, linhas: 6 }]);
   const us = await api('/usuarios');
   conteudo().innerHTML =
     '<section><h2>Cadastrar usuario</h2><div class="row">' +
@@ -397,8 +453,12 @@ async function viewUsuarios() {
     '<div><label>Senha</label><input id="uSenha"></div>' +
     '<div><label>Papel</label><select id="uPapel"><option value="jogador">jogador</option><option value="admin">admin</option></select></div>' +
     '<button id="btnCriarUsuario">Cadastrar</button></div><div class="msg" id="msgUsuario"></div></section>' +
-    '<section><h2>Usuarios</h2><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th></tr></thead><tbody>' +
-    us.map((u) => '<tr><td>' + esc(u.nome) + '</td><td>' + esc(u.login) + '</td><td>' + esc(u.papel) + '</td></tr>').join('') +
+    '<section><h2>Usuarios</h2><table><thead><tr><th>Nome</th><th>Login</th><th>Papel</th><th>Ações</th></tr></thead><tbody>' +
+    us.map((u) => '<tr><td>' + esc(u.nome) + '</td><td>' + esc(u.login) + '</td><td>' + esc(u.papel) + '</td>' +
+      '<td style="white-space:nowrap">' +
+      '<button data-editar="' + u.id + '">Editar</button> ' +
+      '<button data-excluir="' + u.id + '" style="color:var(--danger);border-color:#f3c6c2">Excluir</button>' +
+      '</td></tr>').join('') +
     '</tbody></table></section>';
   const btn = $('#btnCriarUsuario');
   btn.addEventListener('click', comLoading(btn, async () => {
@@ -408,6 +468,33 @@ async function viewUsuarios() {
       viewUsuarios();
     } catch (e) { $('#msgUsuario').className = 'msg is-err'; $('#msgUsuario').textContent = e.message; }
   }));
+
+  // Acoes da tabela: editar e excluir
+  conteudo().querySelectorAll('[data-editar]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const u = us.find((x) => String(x.id) === b.dataset.editar);
+      if (u) modalEditarUsuario(u);
+    });
+  });
+  conteudo().querySelectorAll('[data-excluir]').forEach((b) => {
+    b.addEventListener('click', async () => {
+      const u = us.find((x) => String(x.id) === b.dataset.excluir);
+      if (!u) return;
+      const sim = await confirmar({
+        titulo: 'Excluir usuário',
+        mensagem: 'Excluir "' + u.nome + '"? Isso remove também presenças, resultados e prêmios ligados a ele. Não dá pra desfazer.',
+        confirmar: 'Excluir', perigo: true,
+      });
+      if (!sim) return;
+      await exec(b, async () => {
+        try {
+          await api('/usuarios/' + u.id, 'DELETE');
+          toast('Usuário excluído.', 'ok');
+          viewUsuarios();
+        } catch (e) { toast(e.message, 'err'); }
+      });
+    });
+  });
 }
 
 // ===================== PREMIOS (admin e jogador) =====================
