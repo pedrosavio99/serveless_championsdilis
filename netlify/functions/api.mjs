@@ -39,28 +39,71 @@ async function bonusPresenca() {
   return r ? parseInt(r.valor, 10) : 0;
 }
 
+// Interpreta o ref (YYYY-MM-DD) por componentes, SEM passar por UTC.
+// Antes usavamos new Date(ref): "2026-08-01" era lido como meia-noite UTC e,
+// em qualquer fuso atras de UTC (ex.: UTC-3 no Brasil), voltava para 31/07,
+// jogando o periodo inteiro para o mes/trimestre/semestre errado.
+function partesRef(ref) {
+  if (ref) {
+    const [a, m, d] = String(ref).slice(0, 10).split('-').map(Number);
+    if (a && m) return { ano: a, mes: m - 1, dia: d || 1 };
+  }
+  const hoje = new Date();
+  return { ano: hoje.getFullYear(), mes: hoje.getMonth(), dia: hoje.getDate() };
+}
+
+// Formata ano/mes(base 0)/dia como YYYY-MM-DD sem depender de fuso.
+function fmtData(ano, mes, dia) {
+  return `${ano}-${String(mes + 1).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+}
+
+// Ultimo dia do mes. Seguro porque so leio getDate() (nunca serializo p/ UTC).
+function ultimoDiaDoMes(ano, mes) {
+  return new Date(ano, mes + 1, 0).getDate();
+}
+
 function limitesPeriodo(intervalo, ref) {
-  const d = ref ? new Date(ref) : new Date();
-  const ano = d.getFullYear();
-  const mes = d.getMonth();
-  let inicio, fim;
-  if (intervalo === 'mensal') { inicio = new Date(ano, mes, 1); fim = new Date(ano, mes + 1, 0); }
-  else if (intervalo === 'trimestral') { const t = Math.floor(mes / 3); inicio = new Date(ano, t * 3, 1); fim = new Date(ano, t * 3 + 3, 0); }
-  else if (intervalo === 'semestral') { const s = mes < 6 ? 0 : 6; inicio = new Date(ano, s, 1); fim = new Date(ano, s + 6, 0); }
-  else if (intervalo === 'anual') { inicio = new Date(ano, 0, 1); fim = new Date(ano, 12, 0); }
-  else { inicio = new Date(1970, 0, 1); fim = new Date(2999, 11, 31); }
-  const iso = (x) => x.toISOString().slice(0, 10);
-  return { inicio: iso(inicio), fim: iso(fim) };
+  const { ano, mes } = partesRef(ref);
+  let iMes, fMes;
+  if (intervalo === 'mensal') { iMes = mes; fMes = mes; }
+  else if (intervalo === 'trimestral') { const t = Math.floor(mes / 3); iMes = t * 3; fMes = t * 3 + 2; }
+  else if (intervalo === 'semestral') { const s = mes < 6 ? 0 : 6; iMes = s; fMes = s + 5; }
+  else if (intervalo === 'anual') { iMes = 0; fMes = 11; }
+  else { return { inicio: '1970-01-01', fim: '2999-12-31' }; }
+  return {
+    inicio: fmtData(ano, iMes, 1),
+    fim: fmtData(ano, fMes, ultimoDiaDoMes(ano, fMes)),
+  };
 }
 
 function periodoRef(faixa, ref) {
-  const d = ref ? new Date(ref) : new Date();
-  const ano = d.getFullYear();
-  const mes = d.getMonth();
+  const { ano, mes } = partesRef(ref);
   if (faixa === 'mensal') return ano + '-' + String(mes + 1).padStart(2, '0');
   if (faixa === 'trimestral') return ano + '-T' + (Math.floor(mes / 3) + 1);
   if (faixa === 'semestral') return ano + '-S' + (mes < 6 ? 1 : 2);
   return String(ano);
+}
+
+// Janela do ranking. "mensal" = MES CORRENTE (dia 1 ate hoje), nunca pega dias do
+// mes passado. Os demais sao janela MOVEL: trimestral = ultimos 3 meses ate hoje, etc.
+// Nenhum deles passa de hoje (nada de datas no futuro).
+const MESES_JANELA = { trimestral: 3, semestral: 6, anual: 12 };
+function janelaMovel(intervalo, ref) {
+  const { ano, mes, dia } = partesRef(ref); // por padrao = hoje (fuso local)
+  const fim = fmtData(ano, mes, dia);
+  if (intervalo === 'mensal') {
+    // so o mes atual: do dia 1 ate hoje
+    return { inicio: fmtData(ano, mes, 1), fim };
+  }
+  const meses = MESES_JANELA[intervalo];
+  if (!meses) return { inicio: '1970-01-01', fim: '2999-12-31' }; // 'geral'
+  // volta N meses; se o dia nao existir no mes alvo (ex.: 31), usa o ultimo dia dele
+  const alvo = new Date(ano, mes - meses, 1);
+  const ultimoAlvo = ultimoDiaDoMes(alvo.getFullYear(), alvo.getMonth());
+  return {
+    inicio: fmtData(alvo.getFullYear(), alvo.getMonth(), Math.min(dia, ultimoAlvo)),
+    fim,
+  };
 }
 
 // ===================== HANDLERS =====================
@@ -234,7 +277,7 @@ async function fecharNoite({ params, body }) {
 
 async function ranking({ q }) {
   const intervalo = q.get('intervalo') || 'geral';
-  const { inicio, fim } = limitesPeriodo(intervalo, q.get('ref'));
+  const { inicio, fim } = janelaMovel(intervalo, q.get('ref'));
   const lista = await all(
     `SELECT u.id AS usuario_id, u.nome, COALESCE(t.pontos, 0) AS pontos
        FROM usuarios u

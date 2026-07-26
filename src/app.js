@@ -67,6 +67,12 @@ const $ = (sel) => document.querySelector(sel);
 const conteudo = () => document.getElementById('conteudo');
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+// Data de hoje no fuso LOCAL (YYYY-MM-DD). toISOString() devolvia a data em UTC,
+// entao a noite/premiacao a noite no Brasil (UTC-3) caia no dia seguinte e no periodo errado.
+const hojeLocalISO = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 // ===================== TOOLKIT DE UX =====================
 const ICON = {
@@ -289,7 +295,7 @@ async function viewNoites() {
       '</tbody></table>') +
     '<div id="detalheNoite"></div></section>';
 
-  $('#nData').value = new Date().toISOString().slice(0, 10);
+  $('#nData').value = hojeLocalISO();
   const btnCriar = $('#btnCriarNoite');
   btnCriar.addEventListener('click', comLoading(btnCriar, async () => {
     const nome = $('#nNome').value.trim();
@@ -686,9 +692,16 @@ async function viewMinhas() {
         let situacao, pontos = '-';
         if (h.status === 'aberta') {
           situacao = h.presente ? 'presente (em aberto)' : 'ainda nao marcou';
+        } else if (h.presente && h.posicao != null) {
+          situacao = 'participou (' + h.posicao + 'o)';
+          pontos = h.total != null ? h.total : 0;
+        } else if (h.presente) {
+          // marcou presenca mas nao entrou na ordem de colocacao (ex.: marcou depois de o admin montar a lista)
+          situacao = 'presente (sem colocacao)';
+          pontos = 0;
         } else {
-          situacao = h.presente ? ('participou (' + h.posicao + 'o)') : 'faltou';
-          pontos = h.presente ? h.total : 0;
+          situacao = 'faltou';
+          pontos = 0;
         }
         return '<tr><td>' + esc(h.data) + '</td><td>' + esc(h.nome) + '</td><td>' + h.status + '</td><td>' + situacao + '</td><td>' + pontos + '</td></tr>';
       }).join('') + '</tbody></table>') + '</section>';
@@ -698,7 +711,7 @@ async function viewMinhas() {
 async function viewPremiacao() {
   renderSkeleton([{ cols: 5, linhas: 6 }]);
   const faixa = estado.premFaixa || 'mensal';
-  const ref = estado.premRef || new Date().toISOString().slice(0, 10);
+  const ref = estado.premRef || hojeLocalISO();
   const ctx = await api('/premiacao/contexto?faixa=' + faixa + '&ref=' + ref);
 
   let html = '<section><h2>Premiar vencedores</h2><div class="row">' +
