@@ -291,11 +291,18 @@
   /* ---------- Responsivo ---------- */
   @media (max-width:560px){
     .brand-sub{ display:none; }
-    #quem{ max-width:120px; }
+    #quem{ max-width:120px; font-size:11.5px; padding:4px 8px; }
     .row > div{ flex:1 1 100%; }
     .row > button{ width:100%; }
-    section{ padding:16px; }
-    tbody td, thead th{ padding:9px 10px; }
+    section{ padding:14px; }
+    tbody td, thead th{ padding:8px 9px; font-size:12.5px; }
+    .grid-destaques{ grid-template-columns:1fr; gap:12px; }
+    .card-destaque{ padding:14px; }
+    .card-nome{ font-size:16.5px; }
+    .subnav-pills{ padding-bottom:6px; }
+    .subnav-pills button{ padding:6px 13px; font-size:12px; }
+    .item-mes{ min-width:120px; padding:8px 10px; }
+    .item-mes-venc{ font-size:12.5px; }
   }
 
   /* ============================================================
@@ -395,7 +402,97 @@
     background:var(--ok-bg); border:1px solid #bfe6d2; color:var(--ok);
     font-size:14px; font-weight:500; display:flex; gap:10px; align-items:center;
   }
-  .feedback-ok .ico{ width:20px; height:20px; flex:0 0 auto; }
+  /* ============================================================
+     DESTAQUES DOS VENCEDORES & RANKING REVOLUTION
+     ============================================================ */
+  .grid-destaques{
+    display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr));
+    gap:14px; margin:16px 0 20px;
+  }
+  .card-destaque{
+    background:#fff; border:1px solid var(--line); border-radius:var(--r);
+    padding:16px 18px; box-shadow:var(--shadow-sm); display:flex; flex-direction:column;
+    justify-content:space-between; position:relative; transition:transform .15s, box-shadow .15s;
+  }
+  .card-destaque:hover{ transform:translateY(-2px); box-shadow:var(--shadow); }
+  .card-destaque.destaque-ouro{
+    border-color:#fcd34d; background:linear-gradient(180deg, #fffdf2 0%, #fff 100%);
+  }
+  .card-destaque.destaque-azul{
+    border-color:var(--blue-100); background:linear-gradient(180deg, var(--blue-50) 0%, #fff 100%);
+  }
+  .card-top{ display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:10px; }
+  .card-tit{ font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  .card-periodo{ font-size:11.5px; color:var(--muted); font-weight:500; }
+  .card-corpo{ margin:6px 0; }
+  .card-nome{
+    font-size:18px; font-weight:900; color:var(--charcoal); margin:2px 0 4px;
+    display:flex; align-items:center; gap:6px; flex-wrap:wrap;
+  }
+  .card-nome .trofeu{ font-size:20px; }
+  .card-pontos{ font-size:14px; font-weight:700; color:var(--blue-700); }
+  .card-sub{
+    font-size:12px; color:var(--muted); margin-top:10px; padding-top:8px;
+    border-top:1px dashed var(--line); line-height:1.4;
+  }
+
+  .pill-badge{
+    font-size:11px; padding:3px 9px; border-radius:var(--pill); font-weight:700;
+    text-transform:uppercase; letter-spacing:.03em; white-space:nowrap; display:inline-block;
+  }
+  .pill-ok{ background:var(--ok-bg); color:var(--ok); border:1px solid #bfe6d2; }
+  .pill-info{ background:var(--blue-50); color:var(--blue-700); border:1px solid var(--blue-100); }
+  .pill-warn{ background:#fffbeb; color:#b45309; border:1px solid #fef3c7; }
+
+  /* Régua horizontal de histórico de meses */
+  .regua-secao{ margin:18px 0; }
+  .regua-tit{ font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); margin-bottom:8px; }
+  .regua-meses{
+    display:flex; gap:10px; overflow-x:auto; padding:4px 2px 10px;
+    -webkit-overflow-scrolling:touch; scrollbar-width:none;
+  }
+  .regua-meses::-webkit-scrollbar{ display:none; }
+  .item-mes{
+    flex:0 0 auto; background:#fff; border:1px solid var(--line); border-radius:var(--r-sm);
+    padding:10px 14px; text-align:center; box-shadow:var(--shadow-sm); min-width:138px;
+    transition:border-color .15s, transform .1s;
+  }
+  .item-mes:hover{ border-color:var(--blue-300); transform:translateY(-1px); }
+  .item-mes.is-atual{ border-color:var(--blue); background:var(--blue-50); }
+  .item-mes-nome{ font-size:12px; font-weight:700; color:var(--muted); text-transform:uppercase; }
+  .item-mes-venc{ font-size:13.5px; font-weight:700; color:var(--charcoal); margin:4px 0 1px; }
+  .item-mes-pts{ font-size:12px; font-weight:700; color:var(--blue-700); }
+
+  /* Subnavegação por pílulas */
+  .subnav-pills{
+    display:flex; gap:8px; overflow-x:auto; padding:6px 2px 8px; margin:16px 0 12px;
+    -webkit-overflow-scrolling:touch; scrollbar-width:none;
+  }
+  .subnav-pills::-webkit-scrollbar{ display:none; }
+  .subnav-pills button{
+    background:#fff; color:var(--muted); border:1px solid var(--line-strong);
+    padding:7px 16px; font-size:13px; border-radius:var(--pill); box-shadow:none;
+    flex:0 0 auto; font-weight:500;
+  }
+  .subnav-pills button:hover{ background:var(--blue-50); color:var(--blue-700); border-color:var(--blue-300); }
+  .subnav-pills button.ativa{
+    background:var(--blue); color:#fff; border-color:var(--blue); font-weight:700;
+    box-shadow:0 2px 8px rgba(0,159,227,.28);
+  }
+
+  /* Banners informativos e alertas de período */
+  .banner-info{
+    background:var(--blue-50); border:1px solid var(--blue-100); border-left:4px solid var(--blue);
+    border-radius:var(--r-sm); padding:11px 14px; font-size:13px; color:var(--charcoal);
+    margin:10px 0 14px; display:flex; align-items:center; gap:10px; line-height:1.45;
+  }
+  .banner-info .ico{ flex:0 0 auto; width:18px; height:18px; color:var(--blue); }
+
+  /* Medalhas do ranking */
+  .med-pos{ font-weight:700; display:inline-flex; align-items:center; gap:4px; font-size:13.5px; }
+  .med-ouro{ color:#d97706; }
+  .med-prata{ color:#475569; }
+  .med-bronze{ color:#b45309; }
 
   @media (prefers-reduced-motion: reduce){
     .toast, .modal, .modal-backdrop, #conteudo > section{ animation:none !important; }

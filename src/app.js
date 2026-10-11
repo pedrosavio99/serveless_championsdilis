@@ -47,6 +47,8 @@ const estado = {
   tabelaPontos: [],
   bonusPresenca: 0,
   intervaloRanking: 'mensal',
+  rankingFiltro: 'trimestre_1',
+  rankingMesSelecionado: null,
 };
 
 async function api(caminho, metodo = 'GET', corpo) {
@@ -67,8 +69,58 @@ const $ = (sel) => document.querySelector(sel);
 const conteudo = () => document.getElementById('conteudo');
 const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const brl = (v) => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-// Data de hoje no fuso LOCAL (YYYY-MM-DD). toISOString() devolvia a data em UTC,
-// entao a noite/premiacao a noite no Brasil (UTC-3) caia no dia seguinte e no periodo errado.
+
+// ===================== FORMATAÇÃO & MÁSCARAS DE DATA =====================
+const NOMES_MESES = [
+  'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+  'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'
+];
+
+function fmtDataBR(str) {
+  if (!str) return '-';
+  const s = String(str).slice(0, 10);
+  const p = s.split('-');
+  if (p.length === 3 && p[0].length === 4) {
+    return `${p[2]}/${p[1]}/${p[0]}`;
+  }
+  return esc(str);
+}
+
+function fmtPeriodoBR(inicio, fim) {
+  if (!inicio && !fim) return '';
+  return `${fmtDataBR(inicio)} a ${fmtDataBR(fim)}`;
+}
+
+function fmtMesAnoBR(str) {
+  if (!str) return '';
+  const s = String(str).slice(0, 7);
+  const [a, m] = s.split('-').map(Number);
+  if (a && m && m >= 1 && m <= 12) {
+    return `${NOMES_MESES[m - 1]}/${a}`;
+  }
+  return esc(str);
+}
+
+function fmtPeriodoRefBR(faixa, pref) {
+  if (!pref) return '-';
+  if (faixa === 'mensal') {
+    return fmtMesAnoBR(pref);
+  }
+  if (faixa === 'trimestral') {
+    const m = String(pref).match(/(\d{4})?-?T(\d+)/i);
+    if (m) return `${m[2]}º Trimestre` + (m[1] ? `/${m[1]}` : '');
+  }
+  if (faixa === 'semestral') {
+    const m = String(pref).match(/(\d{4})?-?S(\d+)/i);
+    if (m) return `${m[2]}º Semestre` + (m[1] ? `/${m[1]}` : '');
+  }
+  if (faixa === 'anual') {
+    return `Temporada ${esc(pref)}`;
+  }
+  return esc(pref);
+}
+
+// Data de hoje no fuso LOCAL (YYYY-MM-DD).
 const hojeLocalISO = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -280,14 +332,14 @@ async function viewNoites() {
     '<section><h2>Criar noite</h2>' +
     '<div class="row">' +
     '<div><label>Nome</label><input id="nNome" placeholder="Sao Joao - Campina Grande"></div>' +
-    '<div><label>Data</label><input id="nData" type="date"></div>' +
+    '<div><label>Data (DD/MM/AAAA)</label><input id="nData" type="date"></div>' +
     '<button id="btnCriarNoite">Criar noite</button></div>' +
     '<div class="msg" id="msgNoite"></div></section>' +
     '<section><h2>Noites</h2>' +
     (noites.length === 0 ? vazio('Nenhuma noite ainda', 'Crie a primeira noite no formulário acima.') :
       '<table><thead><tr><th>Data</th><th>Nome</th><th>Status</th><th>Codigo</th><th></th></tr></thead><tbody>' +
       noites.map((n) =>
-        '<tr><td>' + esc(n.data) + '</td><td>' + esc(n.nome) + '</td>' +
+        '<tr><td><strong>' + fmtDataBR(n.data) + '</strong></td><td>' + esc(n.nome) + '</td>' +
         '<td><span class="pill">' + n.status + '</span></td>' +
         '<td>' + (n.status === 'aberta' ? esc(n.codigo_presenca) : '-') + '</td>' +
         '<td><button data-noite="' + n.id + '">abrir</button></td></tr>'
@@ -637,25 +689,253 @@ async function viewOrcamento() {
 
 // ===================== RANKING (admin e jogador) =====================
 async function viewRanking() {
-  renderSkeleton([{ cols: 3, linhas: 6 }]);
-  const r = await api('/ranking?intervalo=' + estado.intervaloRanking);
-  const ehAdmin = estado.usuario.papel === 'admin';
-  const top = ehAdmin ? r.ranking : r.ranking.slice(0, 3);
-  conteudo().innerHTML =
-    '<section><h2>Ranking</h2><div class="row">' +
-    '<div><label>Periodo</label><select id="selIntervalo">' +
-    ['mensal', 'trimestral', 'semestral', 'anual', 'geral'].map((i) => '<option value="' + i + '"' + (i === estado.intervaloRanking ? ' selected' : '') + '>' + i + '</option>').join('') +
-    '</select></div><small style="align-self:center">' + r.inicio + ' a ' + r.fim + '</small></div>' +
-    '<p><small>' + (ehAdmin ? 'Visao completa (admin).' : 'Todos veem o top 3. As pontuacoes dos participantes sao publicas (transparencia).') + '</small></p>' +
-    '<table><thead><tr><th>Pos</th><th>Jogador</th><th>Pontos</th></tr></thead><tbody>' +
-    top.map((l, i) => '<tr><td>' + (i + 1) + 'o</td><td>' + esc(l.nome) + '</td><td>' + l.pontos + '</td></tr>').join('') +
-    '</tbody></table>' +
-    (!ehAdmin ? ('<h2 style="margin-top:16px">Pontuacao de todos os participantes</h2>' +
-      '<table><thead><tr><th>Jogador</th><th>Pontos</th></tr></thead><tbody>' +
-      r.ranking.map((l) => '<tr><td>' + esc(l.nome) + '</td><td>' + l.pontos + '</td></tr>').join('') +
-      '</tbody></table>') : '') +
-    '</section>';
-  $('#selIntervalo').addEventListener('change', (e) => { estado.intervaloRanking = e.target.value; viewRanking(); });
+  renderSkeleton([{ cols: 3, linhas: 4 }, { cols: 3, linhas: 6 }]);
+  let resumo;
+  try {
+    resumo = await api('/ranking-resumo');
+  } catch (e) {
+    const rk = await api('/ranking?intervalo=geral');
+    resumo = { geral: rk.ranking || [], trimestres: [], historico_mensal: [], semestre: null };
+  }
+
+  const ehAdmin = estado.usuario && estado.usuario.papel === 'admin';
+  const trimestres = resumo.trimestres || [];
+  const t1 = trimestres[0] || null;
+  const t2 = trimestres[1] || null;
+  const mesAtual = resumo.mes_atual || null;
+  const historicoMensal = resumo.historico_mensal || [];
+  const semestre = resumo.semestre || null;
+
+  if (!estado.rankingFiltro) {
+    estado.rankingFiltro = 'trimestre_1';
+  }
+
+  let dadosAtivos = {
+    titulo: 'Classificação',
+    subtitulo: '',
+    inicio: '',
+    fim: '',
+    aviso: '',
+    ranking: []
+  };
+
+  if (estado.rankingFiltro === 'trimestre_1' && t1) {
+    dadosAtivos = {
+      titulo: '1º Trimestre (Concluído Oficial)',
+      subtitulo: t1.rotulo,
+      inicio: t1.inicio,
+      fim: t1.fim,
+      aviso: 'Trimestre encerrado de 3 meses completos (Junho a Agosto/2026). Campeão trimestral oficial definido!',
+      ranking: t1.ranking || []
+    };
+  } else if (estado.rankingFiltro === 'trimestre_2' && t2) {
+    dadosAtivos = {
+      titulo: '2º Trimestre (Atual em andamento)',
+      subtitulo: t2.rotulo,
+      inicio: t2.inicio,
+      fim: t2.fim,
+      aviso: '2º Trimestre em andamento (Setembro a Novembro/2026). Contabilizando as noites já jogadas de Setembro e Outubro (2 de 3 meses).',
+      ranking: t2.ranking || []
+    };
+  } else if (estado.rankingFiltro === 'mes_atual' && mesAtual) {
+    dadosAtivos = {
+      titulo: `Mês Atual (${mesAtual.rotulo})`,
+      subtitulo: `Período: ${fmtPeriodoBR(mesAtual.inicio, mesAtual.fim)}`,
+      inicio: mesAtual.inicio,
+      fim: mesAtual.fim,
+      aviso: 'Pontuação das rodadas disputadas no mês corrente de Outubro/2026.',
+      ranking: mesAtual.ranking || []
+    };
+  } else if (estado.rankingFiltro === 'historico_mensal') {
+    const selMesRef = estado.rankingMesSelecionado || (historicoMensal.length ? historicoMensal[historicoMensal.length - 1].mes_ref : '');
+    const mAlvo = historicoMensal.find(m => m.mes_ref === selMesRef) || historicoMensal[historicoMensal.length - 1] || null;
+    if (mAlvo) {
+      dadosAtivos = {
+        titulo: `Histórico Mensal — ${mAlvo.rotulo}`,
+        subtitulo: `Período: ${fmtPeriodoBR(mAlvo.inicio, mAlvo.fim)}`,
+        inicio: mAlvo.inicio,
+        fim: mAlvo.fim,
+        aviso: mAlvo.status === 'concluido' ? `Mês concluído. Vencedor oficial: ${mAlvo.vencedor ? mAlvo.vencedor.nome : 'Empate'}.` : 'Mês atual em andamento.',
+        ranking: mAlvo.ranking || []
+      };
+    }
+  } else if (estado.rankingFiltro === 'semestral' && semestre) {
+    dadosAtivos = {
+      titulo: '1º Semestre (Em andamento)',
+      subtitulo: semestre.rotulo,
+      inicio: semestre.inicio,
+      fim: semestre.fim,
+      aviso: `O campeonato iniciou em ${fmtDataBR(resumo.inicio_campeonato)}. Decorreram 5 meses até o momento. O 1º Semestre completará ao final de Novembro/2026 (ainda não chegou em 6 meses).`,
+      ranking: semestre.ranking || []
+    };
+  } else {
+    dadosAtivos = {
+      titulo: 'Classificação Geral Acumulada',
+      subtitulo: `Desde a primeira noite (${fmtDataBR(resumo.inicio_campeonato)}) até hoje (${fmtDataBR(resumo.hoje)})`,
+      inicio: resumo.inicio_campeonato,
+      fim: resumo.hoje,
+      aviso: 'Pontuação total somada de todas as noites fechadas da temporada.',
+      ranking: resumo.geral || []
+    };
+  }
+
+  // Cards de Vencedores Reais
+  let htmlDestaques = '<div class="grid-destaques">';
+
+  // 1º Trimestre
+  if (t1) {
+    htmlDestaques += `
+      <div class="card-destaque destaque-ouro">
+        <div class="card-top">
+          <span class="card-tit">🏆 Campeão 1º Trimestre</span>
+          <span class="pill-badge pill-ok">Concluído</span>
+        </div>
+        <div class="card-corpo">
+          <div class="card-periodo">📅 ${fmtPeriodoBR(t1.inicio, t1.fim)}</div>
+          <div class="card-nome"><span class="trofeu">🥇</span> ${t1.vencedor ? esc(t1.vencedor.nome) : '-'}</div>
+          <div class="card-pontos">${t1.vencedor ? t1.vencedor.pontos : 0} pontos</div>
+        </div>
+        <div class="card-sub">
+          <strong>2º</strong> ${t1.ranking[1] ? esc(t1.ranking[1].nome) + ' (' + t1.ranking[1].pontos + ' pts)' : '-'} · 
+          <strong>3º</strong> ${t1.ranking[2] ? esc(t1.ranking[2].nome) + ' (' + t1.ranking[2].pontos + ' pts)' : '-'}
+        </div>
+      </div>`;
+  }
+
+  // 2º Trimestre
+  if (t2) {
+    htmlDestaques += `
+      <div class="card-destaque destaque-azul">
+        <div class="card-top">
+          <span class="card-tit">🌟 Líder 2º Trimestre Atual</span>
+          <span class="pill-badge pill-info">Em andamento (2/3 meses)</span>
+        </div>
+        <div class="card-corpo">
+          <div class="card-periodo">📅 ${fmtPeriodoBR(t2.inicio, t2.fim)}</div>
+          <div class="card-nome"><span class="trofeu">⚡</span> ${t2.lider ? esc(t2.lider.nome) : '-'} <small style="font-size:12px;color:var(--blue-700);font-weight:700">(Líder)</small></div>
+          <div class="card-pontos">${t2.lider ? t2.lider.pontos : 0} pontos</div>
+        </div>
+        <div class="card-sub">
+          <strong>2º</strong> ${t2.ranking[1] ? esc(t2.ranking[1].nome) + ' (' + t2.ranking[1].pontos + ' pts)' : '-'} · 
+          <strong>3º</strong> ${t2.ranking[2] ? esc(t2.ranking[2].nome) + ' (' + t2.ranking[2].pontos + ' pts)' : '-'}
+        </div>
+      </div>`;
+  }
+
+  // Mês Atual
+  if (mesAtual) {
+    htmlDestaques += `
+      <div class="card-destaque">
+        <div class="card-top">
+          <span class="card-tit">⚡ Líder Mês Atual (${esc(mesAtual.rotulo)})</span>
+          <span class="pill-badge pill-info">Mês Vigente</span>
+        </div>
+        <div class="card-corpo">
+          <div class="card-periodo">📅 ${fmtPeriodoBR(mesAtual.inicio, mesAtual.fim)}</div>
+          <div class="card-nome">${mesAtual.vencedor ? esc(mesAtual.vencedor.nome) : '-'} <small style="font-size:12px;color:var(--ok);font-weight:700">(Líder)</small></div>
+          <div class="card-pontos">${mesAtual.vencedor ? mesAtual.vencedor.pontos : 0} pontos</div>
+        </div>
+        <div class="card-sub">
+          <strong>2º</strong> ${mesAtual.ranking[1] ? esc(mesAtual.ranking[1].nome) + ' (' + mesAtual.ranking[1].pontos + ' pts)' : '-'} · 
+          <strong>3º</strong> ${mesAtual.ranking[2] ? esc(mesAtual.ranking[2].nome) + ' (' + mesAtual.ranking[2].pontos + ' pts)' : '-'}
+        </div>
+      </div>`;
+  }
+
+  htmlDestaques += '</div>';
+
+  // Régua horizontal com histórico dos vencedores mês a mês
+  let htmlRegua = '<div class="regua-secao">' +
+    '<div class="regua-tit">Histórico Real de Vencedores Mês a Mês</div>' +
+    '<div class="regua-meses">';
+  historicoMensal.forEach((hm) => {
+    const isAtual = hm.status === 'em_andamento';
+    htmlRegua += `
+      <div class="item-mes ${isAtual ? 'is-atual' : ''}">
+        <div class="item-mes-nome">${esc(hm.rotulo)}</div>
+        <div class="item-mes-venc">${isAtual ? '⚡ ' : '🏆 '}${hm.vencedor ? esc(hm.vencedor.nome) : 'Nenhum'}</div>
+        <div class="item-mes-pts">${hm.vencedor ? hm.vencedor.pontos + ' pts' : '-'}</div>
+        <div><small style="font-size:10.5px;color:var(--muted)">${isAtual ? 'Em andamento' : 'Concluído'}</small></div>
+      </div>`;
+  });
+  htmlRegua += '</div></div>';
+
+  // Subnavegação de filtros
+  const botoesFiltro = [
+    { id: 'trimestre_1', rotulo: '🏆 1º Trimestre (Concluído)' },
+    { id: 'trimestre_2', rotulo: '🌟 2º Trimestre (Atual)' },
+    { id: 'mes_atual', rotulo: '⚡ Mês Atual' },
+    { id: 'historico_mensal', rotulo: '📅 Histórico Mês a Mês' },
+    { id: 'semestral', rotulo: '⏳ 1º Semestre (Em andamento)' },
+    { id: 'geral', rotulo: '📊 Geral Acumulado' },
+  ];
+
+  let htmlSubnav = '<div class="subnav-pills">';
+  botoesFiltro.forEach((bf) => {
+    htmlSubnav += `<button class="${estado.rankingFiltro === bf.id ? 'ativa' : ''}" data-filtro="${bf.id}">${bf.rotulo}</button>`;
+  });
+  htmlSubnav += '</div>';
+
+  let htmlSeletorMes = '';
+  if (estado.rankingFiltro === 'historico_mensal') {
+    const selMesRef = estado.rankingMesSelecionado || (historicoMensal.length ? historicoMensal[historicoMensal.length - 1].mes_ref : '');
+    htmlSeletorMes = '<div class="row" style="margin-bottom:12px"><div><label>Selecione o Mês</label><select id="selMesHistorico">' +
+      historicoMensal.map((hm) => `<option value="${hm.mes_ref}" ${hm.mes_ref === selMesRef ? 'selected' : ''}>${hm.rotulo} ${hm.status === 'em_andamento' ? '(Mês Atual em andamento)' : '(Encerrado)'}</option>`).join('') +
+      '</select></div></div>';
+  }
+
+  // Tabela de Classificação
+  const rankingExibir = ehAdmin ? dadosAtivos.ranking : dadosAtivos.ranking.slice(0, 3);
+  let htmlTabela = `
+    <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-top:10px">
+      <h3 style="margin:0">${esc(dadosAtivos.titulo)}</h3>
+      <small style="font-weight:700;color:var(--blue-700)">📅 ${fmtPeriodoBR(dadosAtivos.inicio, dadosAtivos.fim)}</small>
+    </div>
+    ${dadosAtivos.aviso ? `<div class="banner-info">${ICON.info}<span>${esc(dadosAtivos.aviso)}</span></div>` : ''}
+    <p><small>${ehAdmin ? 'Visão completa de todos os jogadores (Admin).' : 'Top 3 com pódio destacado. Demais pontuações logo abaixo.'}</small></p>
+    <table><thead><tr><th>Pos</th><th>Jogador</th><th>Pontuação</th></tr></thead><tbody>
+    ${rankingExibir.map((l, i) => {
+      let badgePos = `${i + 1}º`;
+      if (i === 0) badgePos = '<span class="med-pos med-ouro">🥇 1º</span>';
+      else if (i === 1) badgePos = '<span class="med-pos med-prata">🥈 2º</span>';
+      else if (i === 2) badgePos = '<span class="med-pos med-bronze">🥉 3º</span>';
+      return `<tr><td>${badgePos}</td><td><strong>${esc(l.nome)}</strong></td><td><strong style="color:var(--blue-700)">${l.pontos}</strong> pts</td></tr>`;
+    }).join('')}
+    </tbody></table>`;
+
+  if (!ehAdmin && dadosAtivos.ranking.length > 3) {
+    htmlTabela += `
+      <h4 style="margin:18px 0 8px;font-size:13px;color:var(--charcoal);text-transform:uppercase;letter-spacing:.05em">Demais Participantes (Transparência)</h4>
+      <table><thead><tr><th>Pos</th><th>Jogador</th><th>Pontuação</th></tr></thead><tbody>
+      ${dadosAtivos.ranking.slice(3).map((l, i) => `<tr><td>${i + 4}º</td><td>${esc(l.nome)}</td><td>${l.pontos} pts</td></tr>`).join('')}
+      </tbody></table>`;
+  }
+
+  conteudo().innerHTML = `
+    <section>
+      <h2>Champions Dilis — Rankings & Campeões Oficiais</h2>
+      ${htmlDestaques}
+      ${htmlRegua}
+      <h2 style="margin-top:24px">Tabelas de Classificação por Período</h2>
+      ${htmlSubnav}
+      ${htmlSeletorMes}
+      ${htmlTabela}
+    </section>`;
+
+  conteudo().querySelectorAll('.subnav-pills button[data-filtro]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      estado.rankingFiltro = btn.dataset.filtro;
+      viewRanking();
+    });
+  });
+
+  const selMes = $('#selMesHistorico');
+  if (selMes) {
+    selMes.addEventListener('change', (e) => {
+      estado.rankingMesSelecionado = e.target.value;
+      viewRanking();
+    });
+  }
 }
 
 // ===================== MARCAR PRESENCA (jogador) =====================
@@ -696,14 +976,13 @@ async function viewMinhas() {
           situacao = 'participou (' + h.posicao + 'o)';
           pontos = h.total != null ? h.total : 0;
         } else if (h.presente) {
-          // marcou presenca mas nao entrou na ordem de colocacao (ex.: marcou depois de o admin montar a lista)
           situacao = 'presente (sem colocacao)';
           pontos = 0;
         } else {
           situacao = 'faltou';
           pontos = 0;
         }
-        return '<tr><td>' + esc(h.data) + '</td><td>' + esc(h.nome) + '</td><td>' + h.status + '</td><td>' + situacao + '</td><td>' + pontos + '</td></tr>';
+        return '<tr><td><strong>' + fmtDataBR(h.data) + '</strong></td><td>' + esc(h.nome) + '</td><td>' + h.status + '</td><td>' + situacao + '</td><td>' + pontos + '</td></tr>';
       }).join('') + '</tbody></table>') + '</section>';
 }
 
@@ -712,15 +991,42 @@ async function viewPremiacao() {
   renderSkeleton([{ cols: 5, linhas: 6 }]);
   const faixa = estado.premFaixa || 'mensal';
   const ref = estado.premRef || hojeLocalISO();
+
+  // Opções de períodos reais por faixa
+  const opcoesPeriodos = {
+    trimestral: [
+      { rotulo: '1º Trimestre (01/06/2026 a 31/08/2026) — Concluído (Campeão: Hiago Truta)', ref: '2026-08-15' },
+      { rotulo: '2º Trimestre (01/09/2026 a 30/11/2026) — Em andamento (Líder: Danilo)', ref: '2026-10-10' },
+    ],
+    mensal: [
+      { rotulo: 'Outubro/2026 (01/10/2026 a 31/10/2026) — Mês Atual', ref: '2026-10-10' },
+      { rotulo: 'Setembro/2026 (01/09/2026 a 30/09/2026) — Concluído (Vencedor: Thyago)', ref: '2026-09-15' },
+      { rotulo: 'Agosto/2026 (01/08/2026 a 31/08/2026) — Concluído (Vencedor: Ednilton)', ref: '2026-08-15' },
+      { rotulo: 'Julho/2026 (01/07/2026 a 31/07/2026) — Concluído (Vencedor: Pedro S.)', ref: '2026-07-15' },
+      { rotulo: 'Junho/2026 (01/06/2026 a 30/06/2026) — Concluído (Vencedor: Thyago)', ref: '2026-06-15' },
+    ],
+    semestral: [
+      { rotulo: '1º Semestre (01/06/2026 a 30/11/2026) — Em andamento (5 de 6 meses)', ref: '2026-10-10' },
+    ],
+    anual: [
+      { rotulo: 'Temporada 2026/2027 (01/06/2026 a 31/05/2027) — Em andamento', ref: '2026-10-10' },
+    ]
+  };
+
+  const periodosDisponiveis = opcoesPeriodos[faixa] || [];
   const ctx = await api('/premiacao/contexto?faixa=' + faixa + '&ref=' + ref);
 
   let html = '<section><h2>Premiar vencedores</h2><div class="row">' +
     '<div><label>Faixa</label><select id="premFaixa">' +
     FAIXAS.map((f) => '<option value="' + f + '"' + (f === faixa ? ' selected' : '') + '>' + f + '</option>').join('') + '</select></div>' +
-    '<div><label>Data de referencia (define o periodo)</label><input id="premRef" type="date" value="' + ref + '"></div>' +
+    (periodosDisponiveis.length ?
+      '<div><label>Ciclo / Período Oficial</label><select id="premPeriodoSel">' +
+      periodosDisponiveis.map((p) => '<option value="' + p.ref + '"' + (p.ref === ref ? ' selected' : '') + '>' + esc(p.rotulo) + '</option>').join('') +
+      '</select></div>' : '') +
+    '<div><label>Data de referência (DD/MM/AAAA)</label><input id="premRef" type="date" value="' + ref + '"></div>' +
     '<button id="btnCarregarPrem">Carregar</button></div>' +
-    '<p><small>Periodo: <strong>' + esc(ctx.periodo_ref) + '</strong> (' + ctx.inicio + ' a ' + ctx.fim + '). ' +
-    'Orcamento da faixa: ' + brl(ctx.orcamento) + '. Ja premiado: ' + brl(ctx.total_premiado) + '. ' +
+    '<p><small>Período Oficial: <strong>' + fmtPeriodoRefBR(ctx.faixa, ctx.periodo_ref) + '</strong> (' + fmtPeriodoBR(ctx.inicio, ctx.fim) + '). ' +
+    'Orçamento da faixa: ' + brl(ctx.orcamento) + '. Já premiado: ' + brl(ctx.total_premiado) + '. ' +
     'Restante: <strong class="' + (ctx.restante < 0 ? 'is-err' : 'is-ok') + '">' + brl(ctx.restante) + '</strong>.</small></p>' +
     '<table><thead><tr><th>Pos</th><th>Jogador</th><th>Pontos</th><th>Premio a entregar (da lista do jogador)</th><th></th></tr></thead><tbody>';
 
@@ -742,12 +1048,34 @@ async function viewPremiacao() {
   if (ctx.premiados.length === 0) {
     html += vazio('Nada premiado neste período', 'Escolha um prêmio da lista de um ganhador e clique em Premiar.');
   } else {
-    html += '<table><thead><tr><th>Ganhador</th><th>Premio</th><th>Valor</th><th></th></tr></thead><tbody>' +
-      ctx.premiados.map((p) => '<tr><td>' + esc(p.nome) + '</td><td>' + esc(p.premio_nome) + '</td><td>' + brl(p.valor) + '</td>' +
+    html += '<table><thead><tr><th>Ganhador</th><th>Premio</th><th>Valor</th><th>Data</th><th></th></tr></thead><tbody>' +
+      ctx.premiados.map((p) => '<tr><td>' + esc(p.nome) + '</td><td>' + esc(p.premio_nome) + '</td><td>' + brl(p.valor) + '</td><td><small>' + fmtDataBR(p.data) + '</small></td>' +
         '<td><button data-remover-prem="' + p.id + '">remover</button></td></tr>').join('') + '</tbody></table>';
   }
   html += '<div class="msg" id="msgPrem"></div></section>';
   conteudo().innerHTML = html;
+
+  const selFaixa = $('#premFaixa');
+  if (selFaixa) {
+    selFaixa.addEventListener('change', (e) => {
+      estado.premFaixa = e.target.value;
+      const opts = opcoesPeriodos[estado.premFaixa];
+      if (opts && opts[0]) {
+        estado.premRef = opts[0].ref;
+      }
+      viewPremiacao();
+    });
+  }
+
+  const selPer = $('#premPeriodoSel');
+  if (selPer) {
+    selPer.addEventListener('change', (e) => {
+      estado.premRef = e.target.value;
+      const inp = $('#premRef');
+      if (inp) inp.value = e.target.value;
+      viewPremiacao();
+    });
+  }
 
   const btnCar = $('#btnCarregarPrem');
   btnCar.addEventListener('click', comLoading(btnCar, async () => {
@@ -755,6 +1083,7 @@ async function viewPremiacao() {
     estado.premRef = $('#premRef').value;
     await viewPremiacao();
   }));
+
   conteudo().querySelectorAll('button[data-premiar]').forEach((b) => b.addEventListener('click', comLoading(b, async () => {
     const uid = Number(b.dataset.premiar);
     const sel = conteudo().querySelector('select[data-prem-sel="' + uid + '"]');
@@ -764,6 +1093,7 @@ async function viewPremiacao() {
       viewPremiacao();
     } catch (e) { $('#msgPrem').className = 'msg is-err'; $('#msgPrem').textContent = e.message; }
   })));
+
   conteudo().querySelectorAll('button[data-remover-prem]').forEach((b) => b.addEventListener('click', async () => {
     const ok = await confirmar({
       titulo: 'Remover premiação?',
@@ -780,13 +1110,13 @@ async function viewPremiacao() {
 
 // ===================== PREMIACOES (geral, todos veem) =====================
 async function viewPremiados() {
-  renderSkeleton([{ cols: 5, linhas: 5 }]);
+  renderSkeleton([{ cols: 6, linhas: 5 }]);
   const lista = await api('/premiacoes');
   conteudo().innerHTML =
-    '<section><h2>Premiacoes (geral)</h2>' +
+    '<section><h2>Premiações Concedidas (Histórico Oficial)</h2>' +
     (lista.length === 0 ? vazio('Nenhuma premiação ainda', 'As premiações registradas aparecem aqui.') :
-      '<table><thead><tr><th>Faixa</th><th>Periodo</th><th>Ganhador</th><th>Premio</th><th>Valor</th></tr></thead><tbody>' +
-      lista.map((p) => '<tr><td>' + p.faixa + '</td><td>' + esc(p.periodo_ref) + '</td><td>' + esc(p.ganhador) + '</td><td>' + esc(p.premio) + '</td><td>' + brl(p.valor) + '</td></tr>').join('') +
+      '<table><thead><tr><th>Faixa</th><th>Período</th><th>Ganhador</th><th>Prêmio</th><th>Valor</th><th>Data</th></tr></thead><tbody>' +
+      lista.map((p) => '<tr><td><span class="pill">' + esc(p.faixa) + '</span></td><td><strong>' + fmtPeriodoRefBR(p.faixa, p.periodo_ref) + '</strong></td><td><strong>' + esc(p.ganhador) + '</strong></td><td>' + esc(p.premio) + '</td><td>' + brl(p.valor) + '</td><td><small>' + fmtDataBR(p.data) + '</small></td></tr>').join('') +
       '</tbody></table>') + '</section>';
 }
 

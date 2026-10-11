@@ -62,6 +62,71 @@ function ultimoDiaDoMes(ano, mes) {
   return new Date(ano, mes + 1, 0).getDate();
 }
 
+async function getInicioCampeonato() {
+  const r = await get("SELECT MIN(data) as primeira FROM noites WHERE status = 'fechada'");
+  const p = (r && r.primeira) || '2026-06-01';
+  const [a, m, d] = String(p).slice(0, 10).split('-').map(Number);
+  return { ano: a || 2026, mes: (m ? m - 1 : 5), dia: d || 1 };
+}
+
+function limitesCicloPeriodo(intervalo, ref, inicioCamp) {
+  const { ano, mes } = partesRef(ref);
+  let deltaMeses = (ano - inicioCamp.ano) * 12 + (mes - inicioCamp.mes);
+  if (deltaMeses < 0) deltaMeses = 0;
+
+  if (intervalo === 'mensal') {
+    return {
+      inicio: fmtData(ano, mes, 1),
+      fim: fmtData(ano, mes, ultimoDiaDoMes(ano, mes)),
+      pref: ano + '-' + String(mes + 1).padStart(2, '0'),
+    };
+  }
+  if (intervalo === 'trimestral') {
+    const idx = Math.floor(deltaMeses / 3);
+    const mI = inicioCamp.ano * 12 + inicioCamp.mes + idx * 3;
+    const aI = Math.floor(mI / 12);
+    const mesI = mI % 12;
+    const mF = mI + 2;
+    const aF = Math.floor(mF / 12);
+    const mesF = mF % 12;
+    return {
+      inicio: fmtData(aI, mesI, 1),
+      fim: fmtData(aF, mesF, ultimoDiaDoMes(aF, mesF)),
+      pref: aI + '-T' + (idx + 1),
+    };
+  }
+  if (intervalo === 'semestral') {
+    const idx = Math.floor(deltaMeses / 6);
+    const mI = inicioCamp.ano * 12 + inicioCamp.mes + idx * 6;
+    const aI = Math.floor(mI / 12);
+    const mesI = mI % 12;
+    const mF = mI + 5;
+    const aF = Math.floor(mF / 12);
+    const mesF = mF % 12;
+    return {
+      inicio: fmtData(aI, mesI, 1),
+      fim: fmtData(aF, mesF, ultimoDiaDoMes(aF, mesF)),
+      pref: aI + '-S' + (idx + 1),
+    };
+  }
+  if (intervalo === 'anual') {
+    const idx = Math.floor(deltaMeses / 12);
+    const mI = inicioCamp.ano * 12 + inicioCamp.mes + idx * 12;
+    const aI = Math.floor(mI / 12);
+    const mesI = mI % 12;
+    const mF = mI + 11;
+    const aF = Math.floor(mF / 12);
+    const mesF = mF % 12;
+    return {
+      inicio: fmtData(aI, mesI, 1),
+      fim: fmtData(aF, mesF, ultimoDiaDoMes(aF, mesF)),
+      pref: String(aI),
+    };
+  }
+  return { inicio: '1970-01-01', fim: '2999-12-31', pref: 'geral' };
+}
+
+// Compatibilidade
 function limitesPeriodo(intervalo, ref) {
   const { ano, mes } = partesRef(ref);
   let iMes, fMes;
@@ -82,28 +147,6 @@ function periodoRef(faixa, ref) {
   if (faixa === 'trimestral') return ano + '-T' + (Math.floor(mes / 3) + 1);
   if (faixa === 'semestral') return ano + '-S' + (mes < 6 ? 1 : 2);
   return String(ano);
-}
-
-// Janela do ranking. "mensal" = MES CORRENTE (dia 1 ate hoje), nunca pega dias do
-// mes passado. Os demais sao janela MOVEL: trimestral = ultimos 3 meses ate hoje, etc.
-// Nenhum deles passa de hoje (nada de datas no futuro).
-const MESES_JANELA = { trimestral: 3, semestral: 6, anual: 12 };
-function janelaMovel(intervalo, ref) {
-  const { ano, mes, dia } = partesRef(ref); // por padrao = hoje (fuso local)
-  const fim = fmtData(ano, mes, dia);
-  if (intervalo === 'mensal') {
-    // so o mes atual: do dia 1 ate hoje
-    return { inicio: fmtData(ano, mes, 1), fim };
-  }
-  const meses = MESES_JANELA[intervalo];
-  if (!meses) return { inicio: '1970-01-01', fim: '2999-12-31' }; // 'geral'
-  // volta N meses; se o dia nao existir no mes alvo (ex.: 31), usa o ultimo dia dele
-  const alvo = new Date(ano, mes - meses, 1);
-  const ultimoAlvo = ultimoDiaDoMes(alvo.getFullYear(), alvo.getMonth());
-  return {
-    inicio: fmtData(alvo.getFullYear(), alvo.getMonth(), Math.min(dia, ultimoAlvo)),
-    fim,
-  };
 }
 
 // ===================== HANDLERS =====================
@@ -277,7 +320,16 @@ async function fecharNoite({ params, body }) {
 
 async function ranking({ q }) {
   const intervalo = q.get('intervalo') || 'geral';
-  const { inicio, fim } = janelaMovel(intervalo, q.get('ref'));
+  let inicio = q.get('inicio');
+  let fim = q.get('fim');
+  let pref = '';
+  if (!inicio || !fim) {
+    const inicioCamp = await getInicioCampeonato();
+    const l = limitesCicloPeriodo(intervalo, q.get('ref'), inicioCamp);
+    inicio = inicio || l.inicio;
+    fim = fim || l.fim;
+    pref = l.pref;
+  }
   const lista = await all(
     `SELECT u.id AS usuario_id, u.nome, COALESCE(t.pontos, 0) AS pontos
        FROM usuarios u
@@ -290,7 +342,139 @@ async function ranking({ q }) {
       WHERE u.papel = 'jogador'
       ORDER BY pontos DESC, u.nome`, [inicio, fim]);
   lista.forEach((r) => { r.pontos = Number(r.pontos) || 0; });
-  return { intervalo, inicio, fim, ranking: lista };
+  return { intervalo, periodo_ref: pref, inicio, fim, ranking: lista };
+}
+
+async function rankingResumo() {
+  const inicioCamp = await getInicioCampeonato();
+  const resRows = await all(`
+    SELECT r.noite_id, r.usuario_id, u.nome, r.total, n.data
+      FROM resultados r
+      JOIN noites n ON n.id = r.noite_id
+      JOIN usuarios u ON u.id = r.usuario_id
+     WHERE n.status = 'fechada' AND u.papel = 'jogador'
+     ORDER BY n.data ASC
+  `);
+  const jogadores = await all("SELECT id, nome FROM usuarios WHERE papel = 'jogador' ORDER BY nome");
+
+  const hoje = partesRef(null);
+  const anoHoje = hoje.ano;
+  const mesHoje = hoje.mes;
+
+  function rankear(dInicio, dFim) {
+    const pontosMap = {};
+    jogadores.forEach(j => { pontosMap[j.id] = { usuario_id: j.id, nome: j.nome, pontos: 0 }; });
+    resRows.forEach(r => {
+      if (r.data >= dInicio && r.data <= dFim && pontosMap[r.usuario_id]) {
+        pontosMap[r.usuario_id].pontos += Number(r.total);
+      }
+    });
+    return Object.values(pontosMap).sort((a, b) => b.pontos - a.pontos || a.nome.localeCompare(b.nome));
+  }
+
+  const NOMES_MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+  const totalMeses = Math.max(1, (anoHoje - inicioCamp.ano) * 12 + (mesHoje - inicioCamp.mes) + 1);
+
+  // Historico mes a mes
+  const historicoMensal = [];
+  for (let m = 0; m < totalMeses; m++) {
+    const totMes = inicioCamp.ano * 12 + inicioCamp.mes + m;
+    const a = Math.floor(totMes / 12);
+    const mm = totMes % 12;
+    const dIni = fmtData(a, mm, 1);
+    const dFim = fmtData(a, mm, ultimoDiaDoMes(a, mm));
+    const isAtual = (a === anoHoje && mm === mesHoje);
+    const rk = rankear(dIni, dFim);
+    const vencedor = rk[0] && rk[0].pontos > 0 ? rk[0] : null;
+    historicoMensal.push({
+      ano: a,
+      mes: mm,
+      mes_ref: a + '-' + String(mm + 1).padStart(2, '0'),
+      rotulo: NOMES_MESES[mm] + '/' + a,
+      inicio: dIni,
+      fim: dFim,
+      status: isAtual ? 'em_andamento' : 'concluido',
+      vencedor,
+      ranking: rk,
+    });
+  }
+
+  // Trimestres baseados na data inicial
+  const trimestres = [];
+  const numTrimestres = Math.ceil(totalMeses / 3);
+  for (let t = 0; t < numTrimestres; t++) {
+    const totMesIni = inicioCamp.ano * 12 + inicioCamp.mes + t * 3;
+    const aI = Math.floor(totMesIni / 12);
+    const mI = totMesIni % 12;
+    const totMesFim = totMesIni + 2;
+    const aF = Math.floor(totMesFim / 12);
+    const mF = totMesFim % 12;
+    const dIni = fmtData(aI, mI, 1);
+    const dFim = fmtData(aF, mF, ultimoDiaDoMes(aF, mF));
+
+    const dHojeStr = fmtData(anoHoje, mesHoje, hoje.dia);
+    const concluido = dHojeStr > dFim;
+    const rk = rankear(dIni, dFim);
+    const vencedorOuLider = rk[0] && rk[0].pontos > 0 ? rk[0] : null;
+
+    let mesesJogados = 0;
+    for (let sub = 0; sub < 3; sub++) {
+      if (totMesIni + sub <= anoHoje * 12 + mesHoje) mesesJogados++;
+    }
+
+    trimestres.push({
+      numero: t + 1,
+      periodo_ref: aI + '-T' + (t + 1),
+      rotulo: (t + 1) + 'º Trimestre (' + NOMES_MESES[mI].slice(0, 3) + '/' + aI + ' a ' + NOMES_MESES[mF].slice(0, 3) + '/' + aF + ')',
+      inicio: dIni,
+      fim: dFim,
+      status: concluido ? 'concluido' : 'em_andamento',
+      meses_jogados: mesesJogados,
+      total_meses: 3,
+      vencedor: concluido ? vencedorOuLider : null,
+      lider: !concluido ? vencedorOuLider : null,
+      ranking: rk,
+    });
+  }
+
+  // Semestre
+  const totMesIniS = inicioCamp.ano * 12 + inicioCamp.mes;
+  const aIS = Math.floor(totMesIniS / 12);
+  const mIS = totMesIniS % 12;
+  const totMesFimS = totMesIniS + 5;
+  const aFS = Math.floor(totMesFimS / 12);
+  const mFS = totMesFimS % 12;
+  const dIniS = fmtData(aIS, mIS, 1);
+  const dFimS = fmtData(aFS, mFS, ultimoDiaDoMes(aFS, mFS));
+  const semestreConcluido = fmtData(anoHoje, mesHoje, hoje.dia) > dFimS;
+  const rkS = rankear(dIniS, dFimS);
+  const semestre = {
+    numero: 1,
+    periodo_ref: aIS + '-S1',
+    rotulo: '1º Semestre (' + NOMES_MESES[mIS].slice(0, 3) + '/' + aIS + ' a ' + NOMES_MESES[mFS].slice(0, 3) + '/' + aFS + ')',
+    inicio: dIniS,
+    fim: dFimS,
+    status: semestreConcluido ? 'concluido' : 'em_andamento',
+    meses_jogados: Math.min(totalMeses, 6),
+    total_meses: 6,
+    mensagem: semestreConcluido
+      ? '1º Semestre concluído'
+      : 'Ainda não chegou em 6 meses (' + Math.min(totalMeses, 6) + ' de 6 meses decorridos)',
+    lider: rkS[0] && rkS[0].pontos > 0 ? rkS[0] : null,
+    ranking: rkS,
+  };
+
+  const rkGeral = rankear('1970-01-01', '2999-12-31');
+
+  return {
+    inicio_campeonato: fmtData(inicioCamp.ano, inicioCamp.mes, inicioCamp.dia),
+    hoje: fmtData(anoHoje, mesHoje, hoje.dia),
+    historico_mensal: historicoMensal,
+    mes_atual: historicoMensal[historicoMensal.length - 1] || null,
+    trimestres: trimestres,
+    semestre: semestre,
+    geral: rkGeral,
+  };
 }
 
 async function meuHistorico({ usuario }) {
@@ -397,8 +581,8 @@ async function putOrcamentos({ body }) {
 async function premiacaoContexto({ q }) {
   const faixa = FAIXAS.includes(q.get('faixa')) ? q.get('faixa') : 'mensal';
   const ref = q.get('ref');
-  const { inicio, fim } = limitesPeriodo(faixa, ref);
-  const pref = periodoRef(faixa, ref);
+  const inicioCamp = await getInicioCampeonato();
+  const { inicio, fim, pref } = limitesCicloPeriodo(faixa, ref, inicioCamp);
   const orcRow = await get('SELECT valor FROM orcamentos WHERE intervalo = $1', [faixa]);
   const orcamento = orcRow ? Number(orcRow.valor) : 0;
 
@@ -477,6 +661,7 @@ const ROTAS = [
   ['POST', /^\/noites\/(\d+)\/fechar$/, true, true, fecharNoite],
   ['POST', /^\/presenca$/, true, false, marcarPresenca],
   ['GET', /^\/ranking$/, true, false, ranking],
+  ['GET', /^\/ranking-resumo$/, true, false, rankingResumo],
   ['GET', /^\/meu-historico$/, true, false, meuHistorico],
   ['GET', /^\/premios$/, true, false, listPremios],
   ['POST', /^\/premios$/, true, false, criarPremio],
